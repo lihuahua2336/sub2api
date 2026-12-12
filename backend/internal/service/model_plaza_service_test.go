@@ -16,7 +16,7 @@ func newPlazaService(channels []Channel, groups []Group, pricing *PricingService
 	repo := &mockChannelRepository{
 		listAllFn: func(ctx context.Context) ([]Channel, error) { return channels, nil },
 	}
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, pricing, nil, nil)
+	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, pricing, nil, nil, nil)
 }
 
 func plazaPricedChannel(id int64, name string, groupIDs []int64, platform string, models ...string) Channel {
@@ -36,7 +36,7 @@ func plazaPricedChannel(id int64, name string, groupIDs []int64, platform string
 }
 
 func TestListPlazaGroups_GroupCentricAggregation(t *testing.T) {
-	// 两个渠道挂同一分组:模型并入同一 PlazaGroup;无模型的分组不返回。
+	// 两个渠道挂同一分组，模型并入同一 PlazaGroup，空分组保留。
 	channels := []Channel{
 		plazaPricedChannel(1, "chA", []int64{10}, "anthropic", "claude-sonnet"),
 		plazaPricedChannel(2, "chB", []int64{10}, "anthropic", "claude-opus"),
@@ -48,13 +48,15 @@ func TestListPlazaGroups_GroupCentricAggregation(t *testing.T) {
 	svc := newPlazaService(channels, groups, nil)
 	out, err := svc.ListGroups(context.Background())
 	require.NoError(t, err)
-	require.Len(t, out, 1, "无模型的分组不应返回")
-	require.Equal(t, int64(10), out[0].ID)
-	require.Equal(t, "desc", out[0].Description)
-	require.Len(t, out[0].Models, 2)
+	require.Len(t, out, 2)
+	require.Equal(t, int64(20), out[0].ID)
+	require.Empty(t, out[0].Models)
+	require.Equal(t, int64(10), out[1].ID)
+	require.Equal(t, "desc", out[1].Description)
+	require.Len(t, out[1].Models, 2)
 	// 组内模型按名称排序
-	require.Equal(t, "claude-opus", out[0].Models[0].Name)
-	require.Equal(t, "claude-sonnet", out[0].Models[1].Name)
+	require.Equal(t, "claude-opus", out[1].Models[0].Name)
+	require.Equal(t, "claude-sonnet", out[1].Models[1].Name)
 }
 
 func TestListPlazaGroups_Fable51HasNoImplicitReasoningMultiplier(t *testing.T) {
@@ -185,7 +187,8 @@ func TestListPlazaGroups_InactiveChannelSkipped(t *testing.T) {
 	svc := newPlazaService([]Channel{inactive}, groups, nil)
 	out, err := svc.ListGroups(context.Background())
 	require.NoError(t, err)
-	require.Empty(t, out)
+	require.Len(t, out, 1)
+	require.Empty(t, out[0].Models)
 }
 
 func TestListPlazaGroups_SortedByRateMultiplierAsc(t *testing.T) {
@@ -403,7 +406,7 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	repo := &mockChannelRepository{
 		listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, sentinel },
 	}
-	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{}, nil, nil, nil)
+	svc := NewModelPlazaService(repo, &stubGroupRepoForAvailable{}, nil, nil, nil, nil)
 	out, err := svc.ListGroups(context.Background())
 	require.Nil(t, out)
 	require.ErrorIs(t, err, sentinel)
@@ -411,7 +414,7 @@ func TestListPlazaGroups_RepoErrorsPropagate(t *testing.T) {
 	svc2 := NewModelPlazaService(
 		&mockChannelRepository{listAllFn: func(ctx context.Context) ([]Channel, error) { return nil, nil }},
 		&stubGroupRepoForAvailable{listActiveErr: sentinel},
-		nil, nil, nil,
+		nil, nil, nil, nil,
 	)
 	out2, err2 := svc2.ListGroups(context.Background())
 	require.Nil(t, out2)
@@ -428,7 +431,7 @@ func newPlazaServiceWithBilling(channels []Channel, groups []Group, groupPlatfor
 	}
 	cs := NewChannelService(repo, nil, nil, nil, nil)
 	bs := NewBillingService(&config.Config{}, catalog)
-	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, catalog, bs, NewModelPricingResolver(cs, bs))
+	return NewModelPlazaService(repo, &stubGroupRepoForAvailable{activeGroups: groups}, catalog, bs, NewModelPricingResolver(cs, bs), nil)
 }
 
 func plazaModelsByName(models []PlazaModel) map[string]PlazaModel {
@@ -581,4 +584,99 @@ func TestListGroups_TimePricingPassthrough(t *testing.T) {
 	require.InDelta(t, 0.5, m.TimePricing.Periods[0].Multiplier, 1e-12)
 	// 展示单价为标准时段价
 	require.InDelta(t, 0.28e-6, *m.Pricing.InputPrice, 1e-15)
+}
+
+type plazaAccountRepo struct {
+	AccountRepository
+	groups map[int64][]Account
+}
+
+func (r plazaAccountRepo) ListByGroup(_ context.Context, id int64) ([]Account, error) {
+	return r.groups[id], nil
+}
+
+func TestListGroups_UsesAccountCatalogWithoutChannels(t *testing.T) {
+	group := Group{
+		ID: 10, Name: "grok", Platform: PlatformGrok, RateMultiplier: 0.5,
+		ModelAllowlist: GroupModelAllowlist{Enabled: true, Models: []string{"public-grok"}},
+		ModelPricing:   []ChannelModelPricing{{Models: []string{"grok-4"}, InputPrice: testPtrFloat64(2e-6)}},
+	}
+	catalog := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+		"grok-4": {Mode: "chat", InputCostPerToken: 3e-6, OutputCostPerToken: 1.5e-5},
+	})
+	svc := newPlazaServiceWithBilling(nil, []Group{group}, nil, catalog)
+	svc.gateway = &GatewayService{
+		accountRepo: plazaAccountRepo{groups: map[int64][]Account{10: {{
+			Platform: PlatformGrok, Type: AccountTypeAPIKey,
+			Credentials: map[string]any{"model_mapping": map[string]any{
+				"public-grok": "grok-4", "hidden-grok": "grok-4",
+			}},
+		}}}},
+		billingService: svc.billingService,
+		resolver:       svc.resolver,
+	}
+
+	groups, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	require.Equal(t, 0.5, groups[0].RateMultiplier)
+	require.Len(t, groups[0].Models, 1)
+	model := groups[0].Models[0]
+	require.Equal(t, "public-grok", model.Name)
+	require.True(t, model.SchedulingDisabled)
+	require.NotNil(t, model.Pricing)
+	require.NotNil(t, model.OfficialPricing)
+	require.InDelta(t, 2e-6, *model.Pricing.InputPrice, 1e-12)
+	require.InDelta(t, 3e-6, *model.OfficialPricing.InputPrice, 1e-12)
+}
+
+func TestListGroups_UsesPlatformDefaultsForUnmappedAccounts(t *testing.T) {
+	groups := []Group{
+		{ID: 10, Platform: PlatformGrok, RateMultiplier: 1},
+		{ID: 20, Platform: PlatformOpenAI, RateMultiplier: 2},
+	}
+	svc := newPlazaServiceWithBilling(nil, groups, nil, nil)
+	svc.gateway = &GatewayService{accountRepo: plazaAccountRepo{groups: map[int64][]Account{
+		10: {{Platform: PlatformGrok, Type: AccountTypeAPIKey, Schedulable: true}},
+	}}}
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	require.NotEmpty(t, out[0].Models)
+	for _, m := range out[0].Models {
+		require.Equal(t, PlatformGrok, m.Platform)
+		require.False(t, m.SchedulingDisabled)
+	}
+	require.Empty(t, out[1].Models, "a group without accounts must not advertise platform defaults")
+}
+
+func TestListGroups_NativeMediaUsesBillingDefaultsAndGroupRates(t *testing.T) {
+	groups := []Group{{
+		ID: 10, Platform: PlatformGrok, RateMultiplier: 1,
+		ImagePrice1K: testPtrFloat64(0.06), VideoPrice720P: testPtrFloat64(0.12),
+	}}
+	svc := newPlazaServiceWithBilling(nil, groups, nil, nil)
+	svc.gateway = &GatewayService{accountRepo: plazaAccountRepo{groups: map[int64][]Account{
+		10: {{
+			Platform: PlatformGrok, Type: AccountTypeAPIKey, Schedulable: true,
+			Credentials: map[string]any{"model_mapping": map[string]any{
+				"grok-imagine": "grok-imagine", "grok-imagine-video": "grok-imagine-video",
+			}},
+		}},
+	}}}
+	out, err := svc.ListGroups(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	models := plazaModelsByName(out[0].Models)
+	image := models["grok-imagine"].Pricing
+	require.NotNil(t, image)
+	require.Equal(t, BillingModeImage, image.BillingMode)
+	require.Len(t, image.Intervals, 3)
+	require.InDelta(t, 0.06, *image.Intervals[0].PerRequestPrice, 1e-12)
+	video := models["grok-imagine-video"].Pricing
+	require.NotNil(t, video)
+	require.Equal(t, BillingModeVideo, video.BillingMode)
+	require.Len(t, video.Intervals, 3)
+	require.InDelta(t, 0.12, *video.Intervals[1].PerRequestPrice, 1e-12)
+	require.Positive(t, *video.Intervals[0].PerRequestPrice)
 }

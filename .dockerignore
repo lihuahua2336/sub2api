@@ -7,6 +7,9 @@
 .gitignore
 .gitattributes
 
+# Local comparison checkout
+/testsub2/
+
 # Documentation
 *.md
 !deploy/DOCKER.md

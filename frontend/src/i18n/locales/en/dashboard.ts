@@ -672,7 +672,7 @@ export default {
       subscription: 'Subscription'
     },
     detail: {
-      noModels: 'No models configured for this group',
+      noModels: 'No models available for this group',
       noPricing: 'Pricing not configured',
       peakNote: 'Peak hours {window}: billing rate ×{multiplier}',
       longContextDisabledNote: 'Long-context tier pricing is disabled for this group: requests above the threshold are billed at the base tier; official tiers are for reference only'
@@ -698,10 +698,15 @@ export default {
         '; prices in this row exclude the peak-hour rate — where this period overlaps the peak hours {window}, the overlapping portion is additionally multiplied by ×{multiplier}',
       timePricingWeekdays: 'Weekdays',
       timePricingRateHint: 'Effective rate {rate} × period multiplier {multiplier}',
-      paidPrice: 'Your Price (Discounted)',
-      officialPrice: 'Official Price',
-      rate: 'Rate',
+      paidPrice: 'Price After Multiplier',
+      officialPrice: 'Catalog Price',
+      basePrice: 'Group Base Price',
+      variablePricing: 'Price varies by upstream model',
+      schedulingDisabled: 'Scheduling paused',
+      rate: 'Multiplier',
       unitPerMillion: '$ / 1M tokens',
+      perVideoSecond: 'Per second',
+      perUnitSecond: '/ second',
       perUnitRequest: '/ request',
       perUnitImage: '/ image',
       perRequest: 'Per request',

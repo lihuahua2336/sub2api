@@ -677,7 +677,7 @@ export default {
       subscription: '订阅'
     },
     detail: {
-      noModels: '该分组暂未配置模型',
+      noModels: '该分组暂无可用模型',
       noPricing: '未配置定价',
       peakNote: '高峰时段 {window} 计费倍率 ×{multiplier}',
       longContextDisabledNote: '该分组未启用长上下文阶梯计费，超阈值请求仍按基础档计费，官方阶梯仅供参考'
@@ -702,10 +702,15 @@ export default {
       timePricingRowHintPeak: '；本行价格未含高峰倍率，与高峰时段 {window} 重叠的部分实付再乘 ×{multiplier}',
       timePricingWeekdays: '工作日',
       timePricingRateHint: '生效倍率 {rate} × 时段倍率 {multiplier}',
-      paidPrice: '实付价格(折后)',
-      officialPrice: '官方价格',
-      rate: '折扣倍率',
+      paidPrice: '倍率后价格',
+      officialPrice: '目录参考价',
+      basePrice: '分组基础价',
+      variablePricing: '价格随上游模型变化',
+      schedulingDisabled: '调度已暂停',
+      rate: '倍率',
       unitPerMillion: '$ / 1M token',
+      perVideoSecond: '按秒计费',
+      perUnitSecond: '/ 秒',
       perUnitRequest: '/ 次',
       perUnitImage: '/ 张',
       perRequest: '按次计费',

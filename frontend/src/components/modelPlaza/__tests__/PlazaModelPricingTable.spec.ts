@@ -58,7 +58,7 @@ function mountTable(
 }
 
 describe('PlazaModelPricingTable', () => {
-  it.each([false, true])('shows independent 12h prices without a 1h label (intervals=%s)', (intervals) => {
+  it.each([false, true])('shows independent 12h prices without a 1h label (intervals=%s)', async (intervals) => {
     const model = tokenModel({ name: 'gpt-6-luna', platform: 'openai' })
     model.pricing!.cache_write_price = null
     model.pricing!.cache_write_12h_price = 2e-6
@@ -71,6 +71,8 @@ describe('PlazaModelPricingTable', () => {
     const wrapper = mountTable([model], 0.5)
     try {
       expect(wrapper.text()).toContain('(12h $1.00)')
+      expect(wrapper.text()).toContain('(12h $2.00)')
+      await wrapper.get('thead button').trigger('click')
       expect(wrapper.text()).toContain('(12h $4.00)')
       expect(wrapper.text()).not.toContain('(1h')
     } finally {
@@ -270,21 +272,29 @@ describe('PlazaModelPricingTable', () => {
     expect(names[2]).toContain('gpt-image-2')
   })
 
-  it('两级表头:实付区与官方区各拆输入/输出/缓存列', () => {
-    const wrapper = mountTable([tokenModel()], 1)
-    const text = wrapper.text()
-    expect(text).toContain('modelPlaza.table.paidPrice')
-    expect(text).toContain('modelPlaza.table.officialPrice')
-    // token 行:模型 + 实付 3 列 + 官方 3 列 + 倍率
-    expect(wrapper.findAll('tbody td')).toHaveLength(8)
+  it('并排显示分组基础价与倍率后价格，可切换目录参考价', async () => {
+    const model = tokenModel()
+    model.pricing!.input_price = 2e-6
+    const wrapper = mountTable([model], 0.5)
+    const cells = wrapper.findAll('tbody td')
+    expect(wrapper.text()).toContain('modelPlaza.table.paidPrice')
+    expect(wrapper.text()).toContain('modelPlaza.table.basePrice')
+    expect(cells).toHaveLength(8)
+    expect(cells[1].text()).toBe('$1.00')
+    expect(cells[4].text()).toBe('$2.00')
+    await wrapper.get('thead button').trigger('click')
+    expect(wrapper.text()).toContain('modelPlaza.table.officialPrice')
+    expect(cells[4].text()).toBe('$3.00')
   })
 
-  it('官方价包含 1h 缓存写入价;official_pricing 为 null 时官方三列显示 -', () => {
+  it('官方价包含 1h 缓存写入价;official_pricing 为 null 时官方三列显示 -', async () => {
     const withOfficial = mountTable([tokenModel()], 1)
+    await withOfficial.get('thead button').trigger('click')
     expect(withOfficial.text()).toContain('$6.00')
     expect(withOfficial.text()).toContain('(1h')
 
     const withoutOfficial = mountTable([tokenModel({ official_pricing: null })], 1)
+    await withoutOfficial.get('thead button').trigger('click')
     const cells = withoutOfficial.findAll('tbody td')
     // 官方 输入/输出/缓存 三列均为 -
     expect(cells[4].text().trim()).toBe('-')
@@ -630,8 +640,9 @@ describe('PlazaModelPricingTable 长上下文阶梯', () => {
     expect(cells[2].findAll('.leading-5')).toHaveLength(2)
   })
 
-  it('官方三列按 official_pricing.intervals 分档且不乘倍率,不内联 1h', () => {
+  it('官方三列按 official_pricing.intervals 分档且不乘倍率,不内联 1h', async () => {
     const wrapper = mountTable([ladderModel()], 0.5)
+    await wrapper.get('thead button').trigger('click')
     const cells = wrapper.findAll('tbody td')
     expect(cells[4].text()).toContain('≤272K')
     expect(cells[4].text()).toContain('$5.00')
@@ -674,8 +685,9 @@ describe('PlazaModelPricingTable 长上下文阶梯', () => {
     expect(rows.map((r) => r.text().split(/\s+/)[0])).toEqual(['≤100K', '≤200K', '≤1M', '>1M'])
   })
 
-  it('官方无 intervals 字段(旧响应)时官方列保持平价,实付无阶梯时缓存列保持两行', () => {
+  it('官方无 intervals 字段(旧响应)时官方列保持平价,实付无阶梯时缓存列保持两行', async () => {
     const wrapper = mountTable([tokenModel()], 1)
+    await wrapper.get('thead button').trigger('click')
     const cells = wrapper.findAll('tbody td')
     expect(cells[3].text()).toContain('modelPlaza.table.cacheWrite')
     expect(cells[3].text()).toContain('modelPlaza.table.cacheRead')
