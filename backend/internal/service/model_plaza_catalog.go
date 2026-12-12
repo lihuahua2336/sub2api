@@ -114,7 +114,7 @@ func (s *GatewayService) plazaMatchAccount(ctx context.Context, group *Group, ac
 		if !s.isModelSupportedByAccount(account, requested) {
 			continue
 		}
-		upstream := requested
+		var upstream string
 		if account.IsOpenAI() {
 			upstream = resolveOpenAIAccountUpstreamModelForRequest(account, requested, false)
 			if isRetiredOpenAISubscriptionModel(account, upstream) {
